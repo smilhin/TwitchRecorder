@@ -164,7 +164,7 @@ The recorder can run in a Docker container, which is handy for a server. The con
 
 ### Setup
 
-1. Download the `twitch-recorder-linux-x64` artifact from the latest GitHub Actions run, rename it to `twitch-recorder`, and put it next to the `Dockerfile`.
+1. Download `twitch-recorder-linux-x64` from the [latest GitHub Release](https://github.com/smilhin/TwitchRecorder/releases/latest), rename it to `twitch-recorder`, and put it next to the `Dockerfile`.
 2. Create the `.env` file as described in [Configuration](#configuration).
 3. Start the container:
 
@@ -211,6 +211,17 @@ docker compose down               # stop and remove the container
 ```
 
 > **Note:** The binary must be built against a glibc that is not newer than the one in the image (Ubuntu 24.04). The binaries from GitHub Actions work. A binary built on a rolling distro such as Arch may fail with `GLIBC_x.xx not found`.
+
+## Releasing
+
+Push a version tag to build and publish the Windows, Linux, and macOS executables automatically:
+
+```bash
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+GitHub Actions creates a release for the tag and attaches the executables. You can monitor the build in the repository's Actions tab. Running the workflow manually still builds downloadable workflow artifacts without creating a release.
 
 ### Cleaning up old recordings
 
