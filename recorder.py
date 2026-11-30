@@ -352,6 +352,7 @@ def record_stream(
 
     return result
 
+
 def probe_duration(path: Path) -> float:
     try:
         result = subprocess.run(
