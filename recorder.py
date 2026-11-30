@@ -169,91 +169,37 @@ def finalize(
 
     mp4_path = mp4frag_path.with_suffix(".mp4")
     log.info("Remuxing to %s", mp4_path.name)
-    result = subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-loglevel",
-            "error",
-            "-dts_delta_threshold",
-            "1",
-            "-i",
-            str(mp4frag_path),
-            "-c",
-            "copy",
-            "-movflags",
-            "+faststart",
-            str(mp4_path),
-        ],
-        check=False,
-    )
-    if result.returncode != 0:
-        log.warning("Remux failed, keeping %s", mp4frag_path.name)
-        mp4_path.unlink(missing_ok=True)
-        return mp4frag_path, []
-
-    # frames count
-    frames_count_result = subprocess.run(
-        [
-            "ffprobe",
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-count_frames",
-            "-show_entries",
-            "stream=nb_read_frames",
-            "-of",
-            "default=nokey=1:noprint_wrappers=1",
-            str(mp4_path),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
     try:
-        frames_count = int(frames_count_result.stdout.strip())
-    except ValueError:
-        log.warning("Could not read frame count")
-        frames_count = 0
-
-    thumbnails: list[Path] = []
-    if frames_count > 0:
-        frames = sorted(
-            {
-                1 % frames_count,
-                frames_count // 4,
-                frames_count // 2,
-                frames_count * 2 // 3,
-            }
-        )
-        expr = "+".join(rf"eq(n\,{n})" for n in frames)
-        pattern = mp4_path.with_name(f"{mp4_path.stem}_thumb_%d.png")
-
-        thumb_result = subprocess.run(
+        result = subprocess.run(
             [
                 "ffmpeg",
                 "-y",
                 "-loglevel",
                 "error",
+                "-dts_delta_threshold",
+                "1",
                 "-i",
+                str(mp4frag_path),
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
                 str(mp4_path),
-                "-vf",
-                f"select='{expr}'",
-                "-fps_mode",
-                "passthrough",
-                str(pattern),
             ],
             check=False,
+            timeout=3600,
         )
-        if thumb_result.returncode != 0:
-            log.warning("Thumbnail generation failed")
-        else:
-            thumbnails = [
-                p
-                for i in range(1, len(frames) + 1)
-                if (p := mp4_path.with_name(f"{mp4_path.stem}_thumb_{i}.png")).exists()
-            ]
+    except subprocess.TimeoutExpired:
+        log.warning("Remux timed out, keeping %s", mp4frag_path.name)
+        mp4_path.unlink(missing_ok=True)
+        return mp4frag_path, []
+
+    if result.returncode != 0:
+        log.warning("Remux failed, keeping %s", mp4frag_path.name)
+        mp4_path.unlink(missing_ok=True)
+        return mp4frag_path, []
+
+    thumbnails = make_thumbnails(mp4_path)
 
     if not keep_mp4frag:
         mp4frag_path.unlink()
@@ -405,3 +351,62 @@ def record_stream(
                 log.info("Saved thumbnail %s", result[1])
 
     return result
+
+def probe_duration(path: Path) -> float:
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=nokey=1:noprint_wrappers=1",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        return float(result.stdout.strip())
+    except (ValueError, subprocess.TimeoutExpired):
+        return 0.0
+
+
+def make_thumbnails(mp4_path: Path) -> list[Path]:
+    duration = probe_duration(mp4_path)
+    if duration <= 0:
+        log.warning("Could not read duration, skipping thumbnails")
+        return []
+
+    times = [min(1.0, duration / 2), duration * 0.25, duration * 0.5, duration * 2 / 3]
+    thumbnails: list[Path] = []
+    for i, t in enumerate(times, start=1):
+        out = mp4_path.with_name(f"{mp4_path.stem}_thumb_{i}.png")
+        try:
+            result = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    f"{t:.3f}",
+                    "-i",
+                    str(mp4_path),
+                    "-frames:v",
+                    "1",
+                    str(out),
+                ],
+                check=False,
+                timeout=60,
+            )
+        except subprocess.TimeoutExpired:
+            log.warning("Thumbnail %d timed out", i)
+            out.unlink(missing_ok=True)
+            continue
+        if result.returncode == 0 and out.exists():
+            thumbnails.append(out)
+    return thumbnails
